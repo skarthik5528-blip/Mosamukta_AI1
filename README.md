@@ -69,6 +69,8 @@ The included `render.yaml` configures one Node.js web service that builds the Re
 
 The first voice request also downloads browser runtime assets from jsDelivr. Model and runtime downloads are cached by the browser where supported; CPU speed and memory availability vary by device.
 
+Speak reads the full response at the model's normal speed, so long analysis or assistant replies can take a minute or more. Use Stop to interrupt playback; Render CPU resources do not affect browser-side speech generation.
+
 Optional environment variables such as `GROQ_TEXT_MODEL` and `GROQ_VISION_MODEL` can be set in the Render service settings. `ALLOWED_ORIGINS` is only needed when allowing a separate frontend origin. The legacy `/api/tts` route remains available during development, but the app's Speak controls do not call it.
 
 The community Feed uses a JSON file. Render's local filesystem is ephemeral, so its data can be lost when the service restarts or redeploys. For persistent Feed data, attach a Render persistent disk and set `FEED_DB_PATH` to a file on its mount path (for example, `/var/data/feed-db.json`).

@@ -25,6 +25,7 @@ class MockWorker {
     if (message.type === 'synth') {
       const id = message.id;
       queueMicrotask(() => {
+        if (MockAudioContext.instance) MockAudioContext.instance.state = 'suspended';
         this.onmessage?.({
           data: { type: 'chunk', id, audio: new Float32Array([0.1, 0.2, 0.3]) },
         } as MessageEvent);
@@ -35,9 +36,15 @@ class MockWorker {
 }
 
 class MockAudioContext {
+  static instance: MockAudioContext | null = null;
   state = 'running';
   destination = {};
-  resume = vi.fn(async () => {});
+  resume = vi.fn(async () => {
+    this.state = 'running';
+  });
+  constructor() {
+    MockAudioContext.instance = this;
+  }
   createBuffer = vi.fn(() => ({
     getChannelData: () => new Float32Array(3),
   }));
@@ -55,6 +62,7 @@ describe('Mithi Tiny browser speech service', () => {
   afterEach(() => {
     stopSpeaking();
     vi.unstubAllGlobals();
+    MockAudioContext.instance = null;
   });
 
   it('rejects empty, unsupported-language, and over-limit text without initializing a worker', async () => {
@@ -104,6 +112,7 @@ describe('Mithi Tiny browser speech service', () => {
       )
     );
     expect(worker?.messages.filter((message) => message.type === 'init')).toHaveLength(1);
+    expect(MockAudioContext.instance?.resume).toHaveBeenCalledTimes(samples.length * 2);
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 });

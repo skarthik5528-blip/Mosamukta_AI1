@@ -43,6 +43,7 @@ const MODEL_URL = `https://huggingface.co/Oomni/mithi-tiny/resolve/${MODEL_REVIS
 const MODEL_SAMPLE_RATE = 24_000;
 const MAX_TEXT_LENGTH = 2_000;
 const MAX_AUDIO_SAMPLES = MODEL_SAMPLE_RATE * 180;
+const MODEL_LOAD_TIMEOUT_MS = 120_000;
 const SUPPORTED_LANGUAGES = new Set<string>(MITHI_LANGUAGES);
 const SCRIPT_LANGUAGES: Array<{ language: MithiLanguage; pattern: RegExp }> = [
   { language: 'hi', pattern: /[\u0900-\u097f]/g },
@@ -59,6 +60,7 @@ const SCRIPT_LANGUAGES: Array<{ language: MithiLanguage; pattern: RegExp }> = [
 let worker: Worker | null = null;
 let workerReady = false;
 let workerInitialization: Promise<void> | null = null;
+let workerInitializationTimeout: ReturnType<typeof setTimeout> | null = null;
 let resolveWorkerInitialization: (() => void) | null = null;
 let rejectWorkerInitialization: ((error: Error) => void) | null = null;
 let requestId = 0;
@@ -107,6 +109,10 @@ function getWorkerUrl(): URL {
 }
 
 function failWorker(error: Error): void {
+  if (workerInitializationTimeout) {
+    clearTimeout(workerInitializationTimeout);
+    workerInitializationTimeout = null;
+  }
   const failedWorker = worker;
   worker = null;
   workerReady = false;
@@ -126,6 +132,10 @@ function failWorker(error: Error): void {
 
 function handleWorkerMessage(message: MithiWorkerMessage): void {
   if (message.type === 'ready') {
+    if (workerInitializationTimeout) {
+      clearTimeout(workerInitializationTimeout);
+      workerInitializationTimeout = null;
+    }
     workerReady = true;
     workerInitialization = null;
     resolveWorkerInitialization?.();
@@ -194,6 +204,9 @@ function initializeWorker(): Promise<void> {
       resolveWorkerInitialization = resolve;
       rejectWorkerInitialization = reject;
     });
+    workerInitializationTimeout = setTimeout(() => {
+      failWorker(new Error('Mithi Tiny model loading timed out.'));
+    }, MODEL_LOAD_TIMEOUT_MS);
     instance.onmessage = (event: MessageEvent<MithiWorkerMessage>) => {
       handleWorkerMessage(event.data);
     };
@@ -248,6 +261,12 @@ function synthesize(text: string, language: MithiLanguage, voice: MithiVoice, id
 function safeErrorMessage(error: unknown): string {
   const message = error instanceof Error ? error.message.toLowerCase() : '';
   if (/too long/.test(message)) return 'This text is too long to speak at once. Try a shorter message.';
+  if (/timed out/.test(message)) {
+    return 'Mithi Tiny took too long to load. Check your connection and try speaking again.';
+  }
+  if (/not allowed|autoplay|audio playback could not be resumed/.test(message)) {
+    return 'The browser blocked audio playback. Allow sound for this site and try again.';
+  }
   if (/memory|allocation|out of memory/.test(message)) {
     return 'Mithi Tiny ran out of browser memory. Close other tabs and try a shorter message.';
   }
@@ -338,6 +357,10 @@ export async function speakWithMithi(
     if (id !== activeRequestId) return { voiceName: null, spokenLang: language, voiceUnavailable: false };
 
     const buffer = buildAudioBuffer(context, generated);
+    if (context.state !== 'running') {
+      const resumedState = await context.resume().then(() => context.state);
+      if (resumedState !== 'running') throw new Error('Audio playback could not be resumed.');
+    }
     const source = context.createBufferSource();
     source.buffer = buffer;
     source.connect(context.destination);
