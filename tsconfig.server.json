@@ -8,5 +8,5 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["api/**/*.ts", "server/**/*.ts", "src/types/analysis.ts"]
+  "include": ["server/**/*.ts", "src/types/analysis.ts"]
 }

@@ -1,7 +1,5 @@
 import dotenv from 'dotenv';
-if (!process.env.VERCEL) {
-  dotenv.config();
-}
+dotenv.config();
 import fs from 'node:fs';
 import path from 'node:path';
 import express from 'express';
@@ -44,6 +42,14 @@ export function createServerApp() {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Permissions-Policy', 'microphone=(self), camera=(self), geolocation=()');
+    res.setHeader(
+      'Content-Security-Policy',
+      "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob: data:; connect-src 'self' https:; font-src 'self' data:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+    );
+    if (process.env.NODE_ENV === 'production') {
+      res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    }
 
     const allowedRaw =
       process.env.ALLOWED_ORIGINS ||
@@ -57,12 +63,6 @@ export function createServerApp() {
     );
     if (process.env.RENDER_EXTERNAL_URL) {
       allowedSet.add(process.env.RENDER_EXTERNAL_URL);
-    }
-    if (process.env.VERCEL_URL) {
-      allowedSet.add(`https://${process.env.VERCEL_URL}`);
-    }
-    if (process.env.VERCEL_PROJECT_PRODUCTION_URL) {
-      allowedSet.add(`https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`);
     }
     const origin = req.headers.origin;
     const isLocalOrigin = Boolean(
@@ -354,7 +354,7 @@ export function createServerApp() {
   const distIndexPath = path.join(distDir, 'index.html');
   const hasDistBuild = fs.existsSync(distIndexPath);
 
-  if (process.env.NODE_ENV === 'production' && !process.env.VERCEL && !hasDistBuild) {
+  if (process.env.NODE_ENV === 'production' && !hasDistBuild) {
     console.error(
       `[Mosamukta Startup Error] Missing production frontend build at ${distIndexPath}. Run "npm run build" before starting.`
     );

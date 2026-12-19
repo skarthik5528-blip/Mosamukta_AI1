@@ -198,9 +198,7 @@ export class FeedStore {
 
   constructor(
     dbPath: string | null = process.env.FEED_DB_PATH?.trim() ||
-      (process.env.VERCEL
-        ? path.join('/tmp', 'mosamukta-feed-db.json')
-        : path.resolve(process.cwd(), 'data', 'feed-db.json'))
+      path.resolve(process.cwd(), 'data', 'feed-db.json')
   ) {
     this.dbPath = dbPath;
     this.db = this.load();
