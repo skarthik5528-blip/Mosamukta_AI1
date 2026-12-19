@@ -1,4 +1,10 @@
 import type { UILanguage } from '../types/analysis';
+import {
+  speakWithMithi,
+  stopMithiSpeech,
+  type MithiLanguage,
+  type MithiVoice,
+} from './mithiTtsService';
 import { getApiBaseUrl } from './groqClient';
 
 const LANG_CODES: Record<UILanguage, string[]> = {
@@ -204,7 +210,7 @@ function cleanupActiveAudio(): void {
 
 export interface SpeakResult {
   voiceName: string | null;
-  spokenLang: UILanguage;
+  spokenLang: MithiLanguage;
   voiceUnavailable: boolean;
   fallbackMessage?: string;
 }
@@ -275,7 +281,30 @@ function base64ToBlob(base64: string, mimeType: string): Blob {
   return new Blob([bytes], { type: mimeType });
 }
 
-export async function speakWithCloudTts(
+export function speakWithMithiTts(
+  text: string,
+  uiLang: UILanguage,
+  onEnd?: () => void,
+  voice: MithiVoice = 'charvi'
+): Promise<SpeakResult> {
+  cleanupActiveAudio();
+  if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+    window.speechSynthesis.cancel();
+  }
+  stopMithiSpeech();
+  return speakWithMithi(text, uiLang, voice, onEnd);
+}
+
+export function speakWithCloudTts(
+  text: string,
+  uiLang: UILanguage,
+  onEnd?: () => void,
+  voice: MithiVoice = 'charvi'
+): Promise<SpeakResult> {
+  return speakWithMithiTts(text, uiLang, onEnd, voice);
+}
+
+export async function speakWithLegacyCloudTts(
   text: string,
   uiLang: UILanguage,
   onEnd?: () => void
@@ -376,6 +405,7 @@ export async function speakWithCloudTts(
 
 export function stopSpeaking(): void {
   cleanupActiveAudio();
+  stopMithiSpeech();
   if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
     window.speechSynthesis.cancel();
   }

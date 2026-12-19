@@ -4,7 +4,7 @@ import {
   detectSpeechLanguage,
   selectFemaleVoice,
   speakInFemaleVoice,
-  speakWithCloudTts,
+  speakWithLegacyCloudTts,
   stopSpeaking,
 } from '../services/voiceService';
 
@@ -196,7 +196,7 @@ describe('Multilingual Female Voice Selection Service', () => {
       )
     );
 
-    const res = await speakWithCloudTts('ನಿಮ್ಮ ಸಾಲದ ಸಂದೇಶವನ್ನು ಪರಿಶೀಲಿಸಿ.', 'kn');
+    const res = await speakWithLegacyCloudTts('ನಿಮ್ಮ ಸಾಲದ ಸಂದೇಶವನ್ನು ಪರಿಶೀಲಿಸಿ.', 'kn');
     expect(res.voiceUnavailable).toBe(false);
     expect(res.spokenLang).toBe('kn');
     expect(res.voiceName).toContain('sarvam');
