@@ -19,7 +19,8 @@ import {
   INVALID_MESSAGE_USER_PROMPT,
   validateMessageRelevance,
 } from './messageRelevanceService.js';
-import { isCloudTtsConfigured, synthesizeMultilingualSpeech } from './ttsService.js';
+import { startPiperWorker, stopPiperWorker } from './piperBridge.js';
+import { getPiperHealth, synthesizePiperSpeech } from './ttsService.js';
 import type { UILanguage } from '../src/types/analysis.js';
 
 function parseUiLang(raw: unknown): UILanguage {
@@ -33,6 +34,7 @@ const AI_RATE_LIMIT_MAX = 40;
 export function createServerApp() {
   const app = express();
   app.disable('x-powered-by');
+  app.use('/api/tts', express.json({ limit: '24kb' }));
   app.use(express.json({ limit: '4500kb' }));
 
   const rateLimitStore = new Map<string, number[]>();
@@ -105,18 +107,63 @@ export function createServerApp() {
     next();
   };
 
-  app.use(['/api/ai', '/api/analyze', '/api/tts', '/api/test-connection'], enforceAiRateLimit);
+  app.use(['/api/ai', '/api/analyze', '/api/test-connection'], enforceAiRateLimit);
 
-  const handleHealth = (_req: express.Request, res: express.Response) => {
+  const ttsRateLimitStore = new Map<string, number[]>();
+  app.use('/api/tts', (req, res, next) => {
+    if (req.method !== 'POST' || req.path !== '/') {
+      next();
+      return;
+    }
+    const ip =
+      String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() ||
+      req.socket.remoteAddress ||
+      'unknown';
+    const now = Date.now();
+    const recent = (ttsRateLimitStore.get(ip) || []).filter(
+      (timestamp) => now - timestamp < AI_RATE_LIMIT_WINDOW_MS
+    );
+    if (recent.length >= 10) {
+      res.status(429).json({
+        ok: false,
+        code: 'TTS_RATE_LIMITED',
+        error: 'Too many speech requests. Please wait a moment before trying again.',
+      });
+      return;
+    }
+    recent.push(now);
+    ttsRateLimitStore.set(ip, recent);
+    next();
+  });
+
+  app.use('/api/tts', (error: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+    const status = (error as { status?: number } | null)?.status;
+    if (status === 413 || (error as { type?: string } | null)?.type === 'entity.too.large') {
+      res.status(413).json({
+        ok: false,
+        code: 'TTS_REQUEST_TOO_LARGE',
+        error: 'The speech request is too large.',
+      });
+      return;
+    }
+    if (error instanceof SyntaxError && 'body' in error) {
+      res.status(400).json({ ok: false, code: 'INVALID_JSON', error: 'Malformed JSON request body.' });
+      return;
+    }
+    next(error);
+  });
+
+  const handleHealth = async (_req: express.Request, res: express.Response) => {
     const { textModel, visionModel } = getConfiguredModels();
-    const tts = isCloudTtsConfigured();
+    const tts = await getPiperHealth();
     res.status(200).json({
       success: true,
       status: 'healthy',
       message: 'Mosamukta AI backend is running.',
       groqConfigured: isGroqKeyConfigured(),
       ttsConfigured: tts.configured,
-      ttsProvider: tts.provider,
+      ttsReady: tts.ready,
+      ttsProvider: 'piper',
       textModel,
       visionModel,
     });
@@ -318,28 +365,40 @@ export function createServerApp() {
     res.json({ ok: true, data: result.data, rateLimitInfo: result.rateLimitInfo });
   });
 
+  app.get('/api/tts/health', async (_req, res) => {
+    const health = await getPiperHealth();
+    res.status(health.status === 'available' ? 200 : 503).json(health);
+  });
+
   app.post('/api/tts', async (req, res) => {
     const body = req.body as { text?: unknown; lang?: unknown };
-    const result = await synthesizeMultilingualSpeech({
+    const controller = new AbortController();
+    const abortWorkerRequest = () => controller.abort();
+    res.once('close', () => {
+      if (!res.writableEnded) abortWorkerRequest();
+    });
+    const result = await synthesizePiperSpeech({
       text: body?.text,
       lang: body?.lang,
-    });
+    }, fetch, controller.signal);
+    if (res.destroyed) return;
     if (!result.ok) {
       res.status(result.status).json({
         ok: false,
         code: result.code,
-        languageCode: result.languageCode,
         error: result.errorMessage,
       });
       return;
     }
-    res.status(200).json({
-      ok: true,
-      audioBase64: result.audioBase64,
-      mimeType: result.mimeType,
-      provider: result.provider,
-      languageCode: result.languageCode,
-    });
+    res
+      .status(200)
+      .set({
+        'Content-Type': result.mimeType || 'audio/wav',
+        'Cache-Control': 'no-store',
+        'X-TTS-Language': result.languageCode || '',
+        'X-TTS-Voice': result.voiceName || '',
+      })
+      .send(result.audio);
   });
 
   app.use('/api/feed', createFeedRouter());
@@ -427,6 +486,9 @@ if (isMain) {
     );
     process.exit(1);
   }
+  startPiperWorker();
+  process.once('SIGINT', stopPiperWorker);
+  process.once('SIGTERM', stopPiperWorker);
   const port = Number(process.env.PORT) || 8787;
   const app = createServerApp();
   app.listen(port, '0.0.0.0', () => {

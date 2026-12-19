@@ -1,236 +1,135 @@
 import type { UILanguage } from '../src/types/analysis.js';
-import { sanitizeText } from './groqService.js';
+import { PIPER_SERVICE_URL } from './piperBridge.js';
 
-export type TtsProviderName = 'sarvam' | 'google-tts';
+export const MAX_TTS_TEXT_LENGTH = 4000;
+export const TTS_LANGUAGE_CODES: readonly UILanguage[] = ['en', 'hi', 'kn', 'te', 'ta'];
+
+const VOICE_NAMES: Record<UILanguage, string> = {
+  en: 'en_US-joe-medium',
+  hi: 'hi_IN-rohan-medium',
+  kn: 'kn_IN-google-medium',
+  te: 'te_IN-google-medium',
+  ta: 'ta_IN-google-medium',
+};
 
 export interface TtsSynthesisResult {
   ok: boolean;
   status: number;
   code?: string;
   errorMessage?: string;
-  audioBase64?: string;
-  mimeType?: string;
-  provider?: TtsProviderName;
+  audio?: Buffer;
+  mimeType?: 'audio/wav';
+  voiceName?: string;
   languageCode?: string;
 }
 
-const LOCALE_MAP: Record<UILanguage, string> = {
-  en: 'en-IN',
-  hi: 'hi-IN',
-  te: 'te-IN',
-  kn: 'kn-IN',
-  ta: 'ta-IN',
-};
-
-const GOOGLE_VOICE_MAP: Record<
-  UILanguage,
-  { languageCode: string; name: string; ssmlGender: 'FEMALE' }
-> = {
-  en: { languageCode: 'en-IN', name: 'en-IN-Wavenet-A', ssmlGender: 'FEMALE' },
-  hi: { languageCode: 'hi-IN', name: 'hi-IN-Wavenet-A', ssmlGender: 'FEMALE' },
-  te: { languageCode: 'te-IN', name: 'te-IN-Standard-A', ssmlGender: 'FEMALE' },
-  kn: { languageCode: 'kn-IN', name: 'kn-IN-Wavenet-A', ssmlGender: 'FEMALE' },
-  ta: { languageCode: 'ta-IN', name: 'ta-IN-Wavenet-A', ssmlGender: 'FEMALE' },
-};
-
-function detectScriptLang(text: string, fallback: UILanguage): UILanguage {
-  const counts: Array<{ lang: UILanguage; count: number }> = [
-    { lang: 'hi', count: (text.match(/[\u0900-\u097F]/g) || []).length },
-    { lang: 'te', count: (text.match(/[\u0C00-\u0C7F]/g) || []).length },
-    { lang: 'kn', count: (text.match(/[\u0C80-\u0CFF]/g) || []).length },
-    { lang: 'ta', count: (text.match(/[\u0B80-\u0BFF]/g) || []).length },
-  ];
-  counts.sort((a, b) => b.count - a.count);
-  return counts[0].count >= 2 ? counts[0].lang : fallback;
-}
-
-function isValidKey(raw: string | undefined): raw is string {
-  const trimmed = (raw || '').trim();
-  return (
-    trimmed.length >= 12 &&
-    !trimmed.toLowerCase().includes('your_actual') &&
-    !trimmed.toLowerCase().includes('replace_with')
-  );
-}
-
-function cleanSpeechText(raw: unknown): string {
-  return sanitizeText(raw, 2000)
-    .replace(/```[\s\S]*?```/g, ' ')
-    .replace(/[*_`#>~]/g, ' ')
-    .replace(/\[(.*?)\]\(.*?\)/g, '$1')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-export function isCloudTtsConfigured(): {
+export interface PiperHealth {
+  provider: 'piper';
+  model: 'rhasspy/piper-voices';
   configured: boolean;
-  provider: TtsProviderName | null;
-} {
-  if (isValidKey(process.env.SARVAM_API_KEY)) {
-    return { configured: true, provider: 'sarvam' };
-  }
-  if (isValidKey(process.env.GOOGLE_TTS_API_KEY)) {
-    return { configured: true, provider: 'google-tts' };
-  }
-  return { configured: false, provider: null };
+  modelLoaded: boolean;
+  loadedLanguage: UILanguage | null;
+  availableLanguages: UILanguage[];
+  device: 'CPU';
+  ready: boolean;
+  status: 'available' | 'unavailable';
 }
 
-export async function synthesizeMultilingualSpeech(
+function isLanguage(raw: unknown): raw is UILanguage {
+  return typeof raw === 'string' && TTS_LANGUAGE_CODES.includes(raw as UILanguage);
+}
+
+function cleanText(raw: unknown): string {
+  return typeof raw === 'string' ? raw.replace(/\s+/g, ' ').trim() : '';
+}
+
+function errorResult(status: number, code: string, errorMessage: string, language?: UILanguage): TtsSynthesisResult {
+  return { ok: false, status, code, errorMessage, languageCode: language };
+}
+
+export async function synthesizePiperSpeech(
   params: { text: unknown; lang?: unknown },
-  fetchImpl: typeof fetch = fetch
+  fetchImpl: typeof fetch = fetch,
+  signal?: AbortSignal
 ): Promise<TtsSynthesisResult> {
-  const cleaned = cleanSpeechText(params.text);
-  if (!cleaned) {
-    return {
-      ok: false,
-      status: 400,
-      code: 'INVALID_INPUT',
-      errorMessage: 'Text is required for speech synthesis.',
-    };
+  const text = cleanText(params.text);
+  if (!text) {
+    return errorResult(400, 'INVALID_INPUT', 'Text is required for speech synthesis.');
+  }
+  if (text.length > MAX_TTS_TEXT_LENGTH) {
+    return errorResult(
+      413,
+      'TEXT_TOO_LONG',
+      `Text must be ${MAX_TTS_TEXT_LENGTH.toLocaleString()} characters or fewer.`
+    );
+  }
+  if (!isLanguage(params.lang)) {
+    return errorResult(400, 'UNSUPPORTED_LANGUAGE', 'The selected language is not supported by Piper.');
   }
 
-  const rawLang = String(params.lang || 'en').toLowerCase().trim();
-  const baseLang: UILanguage = ['en', 'hi', 'te', 'kn', 'ta'].includes(rawLang)
-    ? (rawLang as UILanguage)
-    : 'en';
-  const effectiveLang = detectScriptLang(cleaned, baseLang);
-  const locale = LOCALE_MAP[effectiveLang];
-
-  const sarvamKey = process.env.SARVAM_API_KEY?.trim();
-  const googleTtsKey = process.env.GOOGLE_TTS_API_KEY?.trim();
-
-  if (!isValidKey(sarvamKey) && !isValidKey(googleTtsKey)) {
-    return {
-      ok: false,
-      status: 503,
-      code: 'TTS_NOT_CONFIGURED',
-      languageCode: locale,
-      errorMessage:
-        'Cloud TTS is not configured on the server. Set SARVAM_API_KEY or GOOGLE_TTS_API_KEY.',
-    };
-  }
-
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 15000);
-
+  const language = params.lang;
   try {
-    if (isValidKey(sarvamKey)) {
-      const model = (process.env.SARVAM_TTS_MODEL || 'bulbul:v3').trim() || 'bulbul:v3';
-      const speaker = (process.env.SARVAM_TTS_SPEAKER || 'priya').trim() || 'priya';
-
-      const resp = await fetchImpl('https://api.sarvam.ai/text-to-speech', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'api-subscription-key': sarvamKey,
-        },
-        body: JSON.stringify({
-          text: cleaned.slice(0, 1500),
-          target_language_code: locale,
-          model,
-          speaker,
-          output_audio_codec: 'mp3',
-          pace: 1.0,
-        }),
-        signal: controller.signal,
-      });
-
-      if (!resp.ok) {
-        return {
-          ok: false,
-          status: resp.status === 429 ? 429 : 502,
-          code: resp.status === 429 ? 'TTS_RATE_LIMITED' : 'TTS_PROVIDER_ERROR',
-          languageCode: locale,
-          errorMessage: `Cloud TTS request failed (HTTP ${resp.status}).`,
-        };
-      }
-
-      const json = (await resp.json()) as { audios?: unknown };
-      const audioBase64 =
-        Array.isArray(json.audios) && typeof json.audios[0] === 'string'
-          ? json.audios[0].trim()
-          : '';
-      if (!audioBase64 || !/^[A-Za-z0-9+/=]+$/.test(audioBase64)) {
-        return {
-          ok: false,
-          status: 502,
-          code: 'TTS_INVALID_AUDIO',
-          languageCode: locale,
-          errorMessage: 'Cloud TTS provider returned invalid audio data.',
-        };
-      }
-
-      return {
-        ok: true,
-        status: 200,
-        audioBase64,
-        mimeType: 'audio/mpeg',
-        provider: 'sarvam',
-        languageCode: locale,
-      };
-    }
-
-    // Google Cloud Text-to-Speech fallback provider
-    const voice = GOOGLE_VOICE_MAP[effectiveLang];
-    const resp = await fetchImpl('https://texttospeech.googleapis.com/v1/text:synthesize', {
+    const response = await fetchImpl(`${PIPER_SERVICE_URL}/synthesize`, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Goog-Api-Key': googleTtsKey!,
-      },
-      body: JSON.stringify({
-        input: { text: cleaned.slice(0, 1500) },
-        voice,
-        audioConfig: {
-          audioEncoding: 'MP3',
-          speakingRate: 1.02,
-        },
-      }),
-      signal: controller.signal,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text, lang: language }),
+      signal,
     });
 
-    if (!resp.ok) {
-      return {
-        ok: false,
-        status: resp.status === 429 ? 429 : 502,
-        code: resp.status === 429 ? 'TTS_RATE_LIMITED' : 'TTS_PROVIDER_ERROR',
-        languageCode: locale,
-        errorMessage: `Google Cloud TTS request failed (HTTP ${resp.status}).`,
-      };
+    if (!response.ok) {
+      let payload: { code?: string; error?: string } = {};
+      try {
+        payload = (await response.json()) as typeof payload;
+      } catch {
+        payload = {};
+      }
+      return errorResult(
+        response.status >= 400 && response.status < 500 ? response.status : 503,
+        payload.code || 'TTS_UNAVAILABLE',
+        payload.error || 'Piper could not generate speech. Please try again.',
+        language
+      );
     }
 
-    const json = (await resp.json()) as { audioContent?: unknown };
-    const audioBase64 = typeof json.audioContent === 'string' ? json.audioContent.trim() : '';
-    if (!audioBase64 || !/^[A-Za-z0-9+/=]+$/.test(audioBase64)) {
-      return {
-        ok: false,
-        status: 502,
-        code: 'TTS_INVALID_AUDIO',
-        languageCode: locale,
-        errorMessage: 'Google Cloud TTS returned invalid audio data.',
-      };
+    const audio = Buffer.from(await response.arrayBuffer());
+    if (
+      response.headers.get('content-type')?.split(';')[0].trim() !== 'audio/wav' ||
+      audio.length <= 44 ||
+      audio.subarray(0, 4).toString('ascii') !== 'RIFF'
+    ) {
+      return errorResult(502, 'TTS_INVALID_AUDIO', 'Piper returned invalid audio.', language);
     }
 
     return {
       ok: true,
       status: 200,
-      audioBase64,
-      mimeType: 'audio/mpeg',
-      provider: 'google-tts',
-      languageCode: locale,
+      audio,
+      mimeType: 'audio/wav',
+      voiceName: VOICE_NAMES[language],
+      languageCode: language,
     };
-  } catch (err) {
-    const isTimeout = err instanceof Error && err.name === 'AbortError';
+  } catch {
+    return errorResult(503, 'TTS_UNAVAILABLE', 'The Piper speech service is unavailable.', language);
+  }
+}
+
+export async function getPiperHealth(fetchImpl: typeof fetch = fetch): Promise<PiperHealth> {
+  try {
+    const response = await fetchImpl(`${PIPER_SERVICE_URL}/health`);
+    if (!response.ok) throw new Error('Piper health request failed.');
+    const health = (await response.json()) as Omit<PiperHealth, 'status'>;
+    return { ...health, status: 'available' };
+  } catch {
     return {
-      ok: false,
-      status: isTimeout ? 504 : 502,
-      code: isTimeout ? 'TTS_TIMEOUT' : 'TTS_UNAVAILABLE',
-      languageCode: locale,
-      errorMessage: isTimeout
-        ? 'Cloud TTS request timed out. Please try again.'
-        : 'Unable to reach Cloud TTS provider.',
+      provider: 'piper',
+      model: 'rhasspy/piper-voices',
+      configured: false,
+      modelLoaded: false,
+      loadedLanguage: null,
+      availableLanguages: [...TTS_LANGUAGE_CODES],
+      device: 'CPU',
+      ready: false,
+      status: 'unavailable',
     };
-  } finally {
-    clearTimeout(timer);
   }
 }

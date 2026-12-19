@@ -3,7 +3,7 @@ services:
     name: mosamukta-ai
     runtime: node
     plan: free
-    buildCommand: npm ci && npm run build
+    buildCommand: python3 -m pip install --target .piper-python -r requirements.txt && python3 scripts/download_piper_voices.py && npm ci && npm run build
     startCommand: npm start
     healthCheckPath: /api/health
     envVars:

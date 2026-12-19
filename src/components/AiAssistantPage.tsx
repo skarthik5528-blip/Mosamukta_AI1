@@ -25,7 +25,7 @@ import {
 } from 'lucide-react';
 import { extractDocumentText, formatFileSize, type ExtractedDocument } from '../services/documentExtractor';
 import { sendChatMessageToGroqApi, type ChatTurn } from '../services/groqClient';
-import { detectSpeechLanguage, speakWithCloudTts, stopSpeaking } from '../services/voiceService';
+import { detectSpeechLanguage, speakWithPiperTts, stopSpeaking } from '../services/voiceService';
 import type { UILanguage } from '../types/analysis';
 import { CameraCaptureModal } from './CameraCaptureModal';
 import { MarkdownRenderer } from './MarkdownRenderer';
@@ -322,7 +322,7 @@ export const AiAssistantPage: React.FC<AiAssistantPageProps> = ({
       return;
     }
     setSpeakingMsgId(msgId);
-    const res = await speakWithCloudTts(content, langOverride || voiceLang, () =>
+    const res = await speakWithPiperTts(content, langOverride || voiceLang, () =>
       setSpeakingMsgId(null)
     );
     if (res.voiceUnavailable && res.fallbackMessage) {

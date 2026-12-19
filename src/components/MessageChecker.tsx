@@ -14,7 +14,7 @@ import {
 import { DEMO_MESSAGES } from '../data/demoMessages';
 import { t } from '../i18n/translations';
 import { analyzeMessageWithGroqApi } from '../services/groqClient';
-import { speakWithCloudTts, stopSpeaking } from '../services/voiceService';
+import { speakWithPiperTts, stopSpeaking } from '../services/voiceService';
 import type { DemoMessageItem, GroqMessageAnalysisResponse, RiskCategory, UILanguage } from '../types/analysis';
 
 interface MessageCheckerProps {
@@ -129,7 +129,7 @@ export const MessageChecker: React.FC<MessageCheckerProps> = ({
       ...result.recommended_actions,
     ];
     setIsSpeaking(true);
-    const res = await speakWithCloudTts(parts.join(' '), uiLang, () => setIsSpeaking(false));
+    const res = await speakWithPiperTts(parts.join(' '), uiLang, () => setIsSpeaking(false));
     if (res.voiceUnavailable && res.fallbackMessage) {
       setIsSpeaking(false);
       setErrorMsg(res.fallbackMessage);

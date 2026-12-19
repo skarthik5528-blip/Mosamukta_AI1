@@ -1,6 +1,9 @@
 node_modules
 dist
 dist-server
+.venv/
+.piper-python/
+piper_models/
 __pycache__
 /data/
 .env
