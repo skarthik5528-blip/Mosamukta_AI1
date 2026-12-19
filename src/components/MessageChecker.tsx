@@ -63,12 +63,14 @@ export const MessageChecker: React.FC<MessageCheckerProps> = ({
   const [result, setResult] = useState<GroqMessageAnalysisResponse | null>(null);
   const [invalidMessageError, setInvalidMessageError] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [speechError, setSpeechError] = useState<string | null>(null);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [showDemoList, setShowDemoList] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
 
   const runAnalysis = async (textToAnalyze: string) => {
     setErrorMsg(null);
+    setSpeechError(null);
     setInvalidMessageError(null);
     setResult(null);
     setIsAnalyzing(true);
@@ -108,6 +110,7 @@ export const MessageChecker: React.FC<MessageCheckerProps> = ({
     setResult(null);
     setInvalidMessageError(null);
     setErrorMsg(null);
+    setSpeechError(null);
     stopSpeech();
   };
 
@@ -128,11 +131,12 @@ export const MessageChecker: React.FC<MessageCheckerProps> = ({
       result.summary,
       ...result.recommended_actions,
     ];
+    setSpeechError(null);
     setIsSpeaking(true);
     const res = await speakWithPiperTts(parts.join(' '), uiLang, () => setIsSpeaking(false));
     if (res.voiceUnavailable && res.fallbackMessage) {
       setIsSpeaking(false);
-      setErrorMsg(res.fallbackMessage);
+      setSpeechError(res.fallbackMessage);
     }
   };
 
@@ -244,6 +248,12 @@ export const MessageChecker: React.FC<MessageCheckerProps> = ({
       {errorMsg && (
         <div className="rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-900">
           <strong>Analysis Unavailable:</strong> {errorMsg}
+        </div>
+      )}
+
+      {speechError && (
+        <div role="alert" className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
+          <strong>Speech unavailable:</strong> {speechError}
         </div>
       )}
 

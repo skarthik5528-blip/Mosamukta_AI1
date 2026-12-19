@@ -10,7 +10,7 @@ import urllib.request
 from pathlib import Path
 
 VOICE_REVISION = "c6f97394e50f7b497d4c739188a49a0f1b532767"
-OUTPUT_DIR = Path(__file__).resolve().parents[1] / "piper_models"
+OUTPUT_DIR = Path(os.environ.get("PIPER_MODEL_DIR", Path(__file__).resolve().parents[1] / "piper_models"))
 
 VOICES = {
     "en": {

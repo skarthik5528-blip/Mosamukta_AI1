@@ -1,11 +1,21 @@
 import tempfile
 import unittest
 from pathlib import Path
+import subprocess
+import sys
 from unittest.mock import patch
 
 from piper_tts import PiperVoice
 
-from server.piper_service import MAX_TEXT_LENGTH, RequestError, normalize_request, synthesize_wav
+from server.piper_service import (
+    MAX_TEXT_LENGTH,
+    ROOT_DIR,
+    VOICE_CONFIGS,
+    RequestError,
+    ensure_voice_models,
+    normalize_request,
+    synthesize_wav,
+)
 
 
 class PiperRequestValidationTests(unittest.TestCase):
@@ -72,6 +82,43 @@ class PiperRequestValidationTests(unittest.TestCase):
         self.assertEqual(raised.exception.status, 503)
         self.assertEqual(raised.exception.code, "TTS_MODEL_LOAD_FAILED")
         self.assertEqual(str(raised.exception), "The Piper voice model could not be loaded.")
+
+    def test_downloads_missing_models_once_at_startup(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            model_dir = Path(temp_dir)
+
+            def download_models(*_args, **_kwargs):
+                for config in VOICE_CONFIGS.values():
+                    voice_dir = model_dir / config["directory"]
+                    voice_dir.mkdir(parents=True, exist_ok=True)
+                    (voice_dir / config["filename"]).write_bytes(b"model")
+                    (voice_dir / f'{config["filename"]}.json').write_text("{}", encoding="utf-8")
+                return subprocess.CompletedProcess([], 0)
+
+            with (
+                patch("server.piper_service.MODEL_DIR", model_dir),
+                patch("server.piper_service.subprocess.run", side_effect=download_models) as download,
+            ):
+                ensure_voice_models()
+                ensure_voice_models()
+
+        download.assert_called_once_with(
+            [sys.executable, str(ROOT_DIR / "scripts" / "download_piper_voices.py")],
+            cwd=ROOT_DIR,
+            check=False,
+        )
+
+    def test_reports_failed_startup_model_download(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with (
+                patch("server.piper_service.MODEL_DIR", Path(temp_dir)),
+                patch(
+                    "server.piper_service.subprocess.run",
+                    return_value=subprocess.CompletedProcess([], 1),
+                ),
+            ):
+                with self.assertRaisesRegex(RuntimeError, "download failed"):
+                    ensure_voice_models()
 
 
 if __name__ == "__main__":

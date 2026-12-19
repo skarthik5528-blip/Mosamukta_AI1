@@ -9,6 +9,7 @@ import os
 import re
 import select
 import socket
+import subprocess
 import sys
 import threading
 import wave
@@ -88,6 +89,42 @@ def get_health() -> dict[str, Any]:
         "device": "CPU",
         "ready": loaded_voice,
     }
+
+
+def ensure_voice_models() -> None:
+    missing = [
+        language
+        for language, config in VOICE_CONFIGS.items()
+        if not (MODEL_DIR / config["directory"] / config["filename"]).is_file()
+        or not (MODEL_DIR / config["directory"] / f'{config["filename"]}.json').is_file()
+    ]
+    if not missing:
+        return
+
+    downloader = ROOT_DIR / "scripts" / "download_piper_voices.py"
+    if not downloader.is_file():
+        raise RuntimeError("Piper voice models are missing and the downloader is unavailable.")
+
+    print(
+        f"Piper voice models are missing for {', '.join(missing)}; downloading at worker startup.",
+        flush=True,
+    )
+    result = subprocess.run(
+        [sys.executable, str(downloader)],
+        cwd=ROOT_DIR,
+        check=False,
+    )
+    if result.returncode != 0:
+        raise RuntimeError("Piper voice model download failed during worker startup.")
+
+    missing = [
+        language
+        for language, config in VOICE_CONFIGS.items()
+        if not (MODEL_DIR / config["directory"] / config["filename"]).is_file()
+        or not (MODEL_DIR / config["directory"] / f'{config["filename"]}.json').is_file()
+    ]
+    if missing:
+        raise RuntimeError(f"Piper voice models are still missing for {', '.join(missing)}.")
 
 
 class ClientDisconnected(Exception):
@@ -229,6 +266,7 @@ class PiperRequestHandler(BaseHTTPRequestHandler):
 def main() -> None:
     if not 1 <= PORT <= 65535:
         raise ValueError("PIPER_PORT must be between 1 and 65535.")
+    ensure_voice_models()
     server = ThreadingHTTPServer(("127.0.0.1", PORT), PiperRequestHandler)
     print(f"Piper worker listening on 127.0.0.1:{PORT}.", flush=True)
     server.serve_forever()
